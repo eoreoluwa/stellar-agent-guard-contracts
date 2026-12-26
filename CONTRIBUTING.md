@@ -41,9 +41,10 @@ cargo clippy --all-targets --all-features -- -D warnings
 
 # 4. Unit + integration tests
 cargo test
-#    Adding or removing tests? Update the "N tests" count in README.md (Quick
-#    Start and Testing & CI) in the same PR. scripts/verify-readme.sh sums the
-#    `test result: ok. N passed` lines and fails CI if the README disagrees.
+#    Adding or removing tests? Update the single `<!-- test-count: N -->`
+#    marker and the totals in README.md's Testing & CI section in the same
+#    PR. scripts/verify-readme.sh parses only that marker, sums the
+#    `test result: ok. N passed` lines, and fails CI if they disagree.
 
 # 4b. The same suite under the release profile (issue #121). The shipped
 #     artifact is release-mode wasm, so CI runs `cargo test --release` as well:
@@ -62,6 +63,9 @@ cargo build --release --target wasm32v1-none
 # 7. Check the release WASM for panic/unwrap strings
 bash scripts/check-wasm-panic-strings.sh
 
+# 7b. Regression tests for the preflight and release-gate shell scripts
+bash tests/scripts/run.sh
+
 # 8. Audit README claims, verify docs reachability, and check that the
 #    enforcement-scope statement matches across SPEC §2, README, and
 #    docs/enforcement-scope.md.
@@ -77,7 +81,21 @@ cargo fmt --manifest-path tools/agent-tx/Cargo.toml --check
 cargo clippy --manifest-path tools/agent-tx/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path tools/agent-tx/Cargo.toml
 cargo build --release --manifest-path tools/agent-tx/Cargo.toml
+
+# 10. benches/ is likewise a separate cargo project (its own Cargo.toml and
+#     Cargo.lock), so steps 1-8 never see it and benchmark code can rot
+#     against contract API changes unnoticed. CI formats, lints, and
+#     compiles/tests it explicitly (issue #745); run the same here.
+cargo fmt --manifest-path benches/Cargo.toml --check
+cargo clippy --manifest-path benches/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path benches/Cargo.toml
 ```
+
+For the focused policy mutation check (duration bound, recipient allowlist, and
+pause), run `python3 scripts/check-policy-mutations.py`. It applies mutants and
+builds in a temporary copy without changing the working tree; see
+[`docs/contributing.md`](docs/contributing.md#policy-validation-mutation-check)
+for the exact mutation/test pairs.
 
 Two CI jobs sit outside the `ci` job and are not merge requirements. Run the
 determinism check when you touch the build; the `msrv` job is proven by CI (see
@@ -86,6 +104,16 @@ determinism check when you touch the build; the `msrv` job is proven by CI (see
 ```bash
 # Builds twice in clean target dirs and diffs SHA-256 — the `wasm-reproducible` job.
 ./scripts/check-wasm-reproducible.sh
+```
+
+It exits 3 on a dirty tree, because a hash that is not tied to a commit is not
+evidence. Use `--allow-dirty` while iterating if you only want the determinism
+signal; its output is labelled `tied_to_commit=false`.
+
+The script's own tests stub `cargo`/`rustc` and run without a toolchain:
+
+```bash
+./scripts/tests/check-wasm-reproducible.test.sh
 ```
 
 One CI step has no separate command: the **unwrap/expect guard** greps
